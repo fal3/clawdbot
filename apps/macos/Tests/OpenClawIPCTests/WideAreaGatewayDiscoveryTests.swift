@@ -3,8 +3,7 @@ import Testing
 
 @Suite
 struct WideAreaGatewayDiscoveryTests {
-    @Test func discoversBeaconFromTailnetDnsSdFallback() {
-        setenv("OPENCLAW_WIDE_AREA_DOMAIN", "openclaw.internal", 1)
+    @Test func discoversBeaconFromTailnetDnsSdFallback() async throws {
         let statusJson = """
         {
           "Self": { "TailscaleIPs": ["100.69.232.64"] },
@@ -34,12 +33,12 @@ struct WideAreaGatewayDiscoveryTests {
                 return ""
             })
 
-        let beacons = WideAreaGatewayDiscovery.discover(
-            timeoutSeconds: 2.0,
-            context: context)
+        let beacons = await TestIsolation.withEnvValues(["OPENCLAW_WIDE_AREA_DOMAIN": "openclaw.internal"]) {
+            WideAreaGatewayDiscovery.discover(timeoutSeconds: 2.0, context: context)
+        }
 
         #expect(beacons.count == 1)
-        let beacon = beacons[0]
+        let beacon = try #require(beacons.first)
         let expectedDisplay = "Peter\u{2019}s Mac Studio (OpenClaw)"
         #expect(beacon.displayName == expectedDisplay)
         #expect(beacon.port == 18789)
