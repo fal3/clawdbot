@@ -420,13 +420,25 @@ jobs:
           for attempt in 1 2 3; do
             # Suites share NSApplication, process settings and main-actor state.
             # Asking SwiftPM for the coverage path alone skips the tests.
-            if swift test --package-path apps/macos --no-parallel --enable-code-coverage; then
+            if swift test --package-path apps/macos --no-parallel --enable-code-coverage \
+              --event-stream-output-path "$RUNNER_TEMP/swift-tests.jsonl"; then
               exit 0
             fi
             echo "swift test failed (attempt $attempt/3). Retrying…"
             sleep $((attempt * 20))
           done
           exit 1
+
+      # SwiftPM can buffer the entire test log until the process exits.
+      # The event stream also records starts for tests that never returned.
+      - name: Show the last Swift tests on failure
+        if: ${{ !success() }}
+        run: |
+          events="$RUNNER_TEMP/swift-tests.jsonl"
+          [[ -s "$events" ]] || exit 0
+          jq -Rr 'fromjson? | select(.kind == "event") | .payload |
+            select(.kind == "testStarted" or .kind == "testEnded") |
+            "\(.kind) \(.testID)"' "$events" | tail -n 12
 
   ios:
     if: false # ignore iOS in CI for now
