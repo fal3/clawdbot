@@ -375,7 +375,19 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen / SwiftLint / SwiftFormat
-        run: brew install xcodegen swiftlint swiftformat
+        run: |
+          set -euo pipefail
+          brew install xcodegen swiftlint
+          # Use the formatter from this release line. Homebrew tracks new default rules.
+          tools=$(mktemp -d "$RUNNER_TEMP/swiftformat.XXXXXXXX")
+          cd "$tools"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/nicklockwood/SwiftFormat/releases/download/0.58.7/swiftformat.zip \
+            --output swiftformat.zip
+          echo '7e43f8e14e2089eeb83d6958ce162ffa90c9330f3f309ca054693614b2b1b241  swiftformat.zip' | shasum -a 256 -c -
+          unzip -q swiftformat.zip swiftformat
+          chmod +x swiftformat
+          echo "$tools" >> "$GITHUB_PATH"
 
       - name: Show toolchain
         run: |
@@ -386,6 +398,7 @@ jobs:
       - name: Swift lint
         run: |
           swiftlint --config .swiftlint.yml
+          swiftformat --version
           swiftformat --lint apps/macos/Sources --config .swiftformat
 
       - name: Swift build (release)
@@ -624,6 +637,8 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           accept-android-sdk-licenses: false
+          # Install the SDK packages below. The action defaults to the retired "tools" package.
+          packages: ""
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
