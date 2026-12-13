@@ -19,45 +19,8 @@ import Testing
         try "hello".write(to: file, atomically: false, encoding: .utf8)
 
         let fired = OSAllocatedUnfairLock(initialState: false)
-        let waitState = OSAllocatedUnfairLock<(fired: Bool, cont: CheckedContinuation<Void, Never>?)>(
-            initialState: (false, nil))
-
-        func waitForFire(timeoutNs: UInt64) async -> Bool {
-            await withTaskGroup(of: Bool.self) { group in
-                group.addTask {
-                    await withCheckedContinuation { cont in
-                        let resumeImmediately = waitState.withLock { state in
-                            if state.fired { return true }
-                            state.cont = cont
-                            return false
-                        }
-                        if resumeImmediately {
-                            cont.resume()
-                        }
-                    }
-                    return true
-                }
-
-                group.addTask {
-                    try? await Task.sleep(nanoseconds: timeoutNs)
-                    return false
-                }
-
-                let result = await group.next() ?? false
-                group.cancelAll()
-                return result
-            }
-        }
-
         let watcher = CanvasFileWatcher(url: dir) {
             fired.withLock { $0 = true }
-            let cont = waitState.withLock { state in
-                state.fired = true
-                let cont = state.cont
-                state.cont = nil
-                return cont
-            }
-            cont?.resume()
         }
         watcher.start()
         defer { watcher.stop() }
@@ -71,8 +34,12 @@ import Testing
         try handle.write(contentsOf: Data(" world".utf8))
         try handle.close()
 
-        let ok = await waitForFire(timeoutNs: 2_000_000_000)
-        #expect(ok == true)
+        // A missing FSEvent must fail the test. A cancelled task group still
+        // waits for a child suspended on a continuation that nobody will resume.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !fired.withLock({ $0 }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(fired.withLock { $0 } == true)
     }
 }
