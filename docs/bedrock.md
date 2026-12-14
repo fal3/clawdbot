@@ -19,6 +19,19 @@ not an API key.
 - Auth: AWS credentials (env vars, shared config, or instance role)
 - Region: `AWS_REGION` or `AWS_DEFAULT_REGION` (default: `us-east-1`)
 
+## Use Claude with an organizational AWS account
+
+On the gateway host, use the AWS profile or workload role approved for your
+deployment. Set the AWS region in the gateway process and select an allowed
+`amazon-bedrock/<model-id>` as the primary model. The [manual setup](/bedrock#setup-manual)
+shows the provider fields. This path requires no direct Anthropic API key.
+
+Run `openclaw models status` to inspect the resolved primary model, fallbacks
+and credential source. Check per-agent overrides too. If all inference must
+stay within AWS, review every configured route and enforce that requirement
+with your organization's access and network controls. A listed model may
+still require separate invocation permissions.
+
 ## Automatic model discovery
 
 If AWS credentials are detected, OpenClaw can automatically discover Bedrock
@@ -105,14 +118,9 @@ will automatically use the instance metadata service (IMDS) for authentication.
 However, OpenClaw's credential detection currently only checks for environment
 variables, not IMDS credentials.
 
-**Workaround:** Set `AWS_PROFILE=default` to signal that AWS credentials are
-available. The actual authentication still uses the instance role via IMDS.
-
-```bash
-# Add to ~/.bashrc or your shell profile
-export AWS_PROFILE=default
-export AWS_REGION=us-east-1
-```
+For a role-only gateway, explicitly enable discovery and set the region in
+the gateway environment. Leave `AWS_PROFILE` unset unless you intend to use
+a named profile. An existing profile can change which credentials the SDK uses.
 
 **Required IAM permissions** for the EC2 instance role:
 
@@ -153,10 +161,8 @@ aws ec2 associate-iam-instance-profile \
 openclaw config set models.bedrockDiscovery.enabled true
 openclaw config set models.bedrockDiscovery.region us-east-1
 
-# 4. Set the workaround env vars
-echo 'export AWS_PROFILE=default' >> ~/.bashrc
-echo 'export AWS_REGION=us-east-1' >> ~/.bashrc
-source ~/.bashrc
+# 4. Set the same region in the gateway service environment
+export AWS_REGION=us-east-1
 
 # 5. Verify models are discovered
 openclaw models list

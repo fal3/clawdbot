@@ -10,8 +10,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Forks have their own runner pool and cannot use the upstream Blacksmith installation.
   install-check:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ github.event.repository.fork && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -71,7 +72,7 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts=false --config.engine-strict=false --config.enable-pre-post-scripts=true
 
   checks:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ github.event.repository.fork && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     strategy:
       fail-fast: false
       matrix:
@@ -162,7 +163,7 @@ jobs:
         run: ${{ matrix.command }}
 
   secrets:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ github.event.repository.fork && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -187,7 +188,7 @@ jobs:
           fi
 
   checks-windows:
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: ${{ github.event.repository.fork && 'windows-2025' || 'blacksmith-4vcpu-windows-2025' }}
     env:
       NODE_OPTIONS: --max-old-space-size=4096
       # Keep total concurrency predictable on the 4 vCPU runner:
@@ -374,7 +375,19 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen / SwiftLint / SwiftFormat
-        run: brew install xcodegen swiftlint swiftformat
+        run: |
+          set -euo pipefail
+          brew install xcodegen swiftlint
+          # Use the formatter from this release line. Homebrew tracks new default rules.
+          tools=$(mktemp -d "$RUNNER_TEMP/swiftformat.XXXXXXXX")
+          cd "$tools"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/nicklockwood/SwiftFormat/releases/download/0.58.7/swiftformat.zip \
+            --output swiftformat.zip
+          echo '7e43f8e14e2089eeb83d6958ce162ffa90c9330f3f309ca054693614b2b1b241  swiftformat.zip' | shasum -a 256 -c -
+          unzip -q swiftformat.zip swiftformat
+          chmod +x swiftformat
+          echo "$tools" >> "$GITHUB_PATH"
 
       - name: Show toolchain
         run: |
@@ -385,6 +398,7 @@ jobs:
       - name: Swift lint
         run: |
           swiftlint --config .swiftlint.yml
+          swiftformat --version
           swiftformat --lint apps/macos/Sources --config .swiftformat
 
       - name: Swift build (release)
@@ -400,16 +414,31 @@ jobs:
           exit 1
 
       - name: Swift test
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
-            if swift test --package-path apps/macos --parallel --enable-code-coverage --show-codecov-path; then
+            # Suites share NSApplication, process settings and main-actor state.
+            # Asking SwiftPM for the coverage path alone skips the tests.
+            if swift test --package-path apps/macos --no-parallel --enable-code-coverage \
+              --event-stream-output-path "$RUNNER_TEMP/swift-tests.jsonl"; then
               exit 0
             fi
             echo "swift test failed (attempt $attempt/3). Retrying…"
             sleep $((attempt * 20))
           done
           exit 1
+
+      # SwiftPM can buffer the entire test log until the process exits.
+      # The event stream also records starts for tests that never returned.
+      - name: Show the last Swift tests on failure
+        if: ${{ !success() }}
+        run: |
+          events="$RUNNER_TEMP/swift-tests.jsonl"
+          [[ -s "$events" ]] || exit 0
+          jq -Rr 'fromjson? | select(.kind == "event") | .payload |
+            select(.kind == "testStarted" or .kind == "testEnded") |
+            "\(.kind) \(.testID)"' "$events" | tail -n 12
 
   ios:
     if: false # ignore iOS in CI for now
@@ -585,7 +614,7 @@ jobs:
           PY
 
   android:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ github.event.repository.fork && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     strategy:
       fail-fast: false
       matrix:
@@ -623,6 +652,8 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           accept-android-sdk-licenses: false
+          # Install the SDK packages below. The action defaults to the retired "tools" package.
+          packages: ""
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
